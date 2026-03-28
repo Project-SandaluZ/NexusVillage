@@ -16,9 +16,10 @@ import {
   KeyboardControls
 } from "@react-three/drei";
 import { motion } from "motion/react";
-import { X, Users, MessageSquare, BarChart2, MousePointer2, Map as MapIcon, Navigation, Car as CarIcon } from "lucide-react";
-import { useRef, useMemo, useState, useEffect } from "react";
+import { X, Users, MessageSquare, BarChart2, MousePointer2, Map as MapIcon, Navigation, Car as CarIcon, Send, Loader2 } from "lucide-react";
+import { useRef, useMemo, useState, useEffect, useCallback } from "react";
 import * as THREE from "three";
+import { chatWithNPC } from "../services/geminiService";
 
 // --- Types & Constants ---
 
@@ -330,8 +331,8 @@ const Bench = ({ position, rotation = [0, 0, 0] }: any) => (
   </group>
 );
 
-const Person = ({ position, color = "#f472b6", label }: any) => (
-  <group position={position}>
+const Person = ({ position, color = "#f472b6", label, onClick }: any) => (
+  <group position={position} onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
     <mesh position={[0, 0.4, 0]} castShadow>
       <capsuleGeometry args={[0.15, 0.4, 4, 8]} />
       <meshStandardMaterial color={color} />
@@ -342,13 +343,111 @@ const Person = ({ position, color = "#f472b6", label }: any) => (
     </mesh>
     {label && (
       <Html position={[0, 1.2, 0]} center distanceFactor={10}>
-        <div className="bg-slate-900/80 backdrop-blur-sm text-white px-2 py-0.5 rounded-full text-[8px] font-bold whitespace-nowrap shadow-lg">
+        <div className="bg-slate-900/80 backdrop-blur-sm text-white px-2 py-0.5 rounded-full text-[8px] font-bold whitespace-nowrap shadow-lg cursor-pointer hover:bg-blue-600 transition-colors">
           {label}
+          <div className="text-[6px] text-blue-200 font-medium text-center">Click to Chat</div>
         </div>
       </Html>
     )}
   </group>
 );
+
+const ChatUI = ({ npcName, onClose }: { npcName: string, onClose: () => void }) => {
+  const [messages, setMessages] = useState<{ role: "user" | "model", text: string }[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  const handleSend = async () => {
+    if (!input.trim() || isLoading) return;
+    
+    const userMsg = input.trim();
+    setInput("");
+    setMessages(prev => [...prev, { role: "user", text: userMsg }]);
+    setIsLoading(true);
+
+    const history = messages.map(m => ({
+      role: m.role,
+      parts: [{ text: m.text }]
+    }));
+
+    const response = await chatWithNPC(npcName, userMsg, history);
+    setMessages(prev => [...prev, { role: "model", text: response }]);
+    setIsLoading(false);
+  };
+
+  return (
+    <motion.div 
+      initial={{ opacity: 0, x: 20, y: 20 }}
+      animate={{ opacity: 1, x: 0, y: 0 }}
+      className="fixed right-6 bottom-24 w-80 bg-white/95 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/50 overflow-hidden flex flex-col z-[200]"
+    >
+      <div className="p-4 bg-blue-600 text-white flex justify-between items-center">
+        <div>
+          <h3 className="font-bold text-sm">Chat with {npcName}</h3>
+          <p className="text-[10px] opacity-80">NexusVillage Resident</p>
+        </div>
+        <button onClick={onClose} className="p-1 hover:bg-white/20 rounded-lg transition-colors">
+          <X size={18} />
+        </button>
+      </div>
+      
+      <div ref={scrollRef} className="flex-1 p-4 space-y-3 overflow-y-auto max-h-64 min-h-[200px]">
+        {messages.length === 0 && (
+          <div className="text-center py-10">
+            <MessageSquare className="w-8 h-8 text-slate-200 mx-auto mb-2" />
+            <p className="text-slate-400 text-xs italic">
+              Say hello to {npcName}!
+            </p>
+          </div>
+        )}
+        {messages.map((msg, i) => (
+          <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-xs ${
+              msg.role === "user" 
+                ? "bg-blue-600 text-white rounded-tr-none" 
+                : "bg-slate-100 text-slate-700 rounded-tl-none"
+            }`}>
+              {msg.text}
+            </div>
+          </div>
+        ))}
+        {isLoading && (
+          <div className="flex justify-start">
+            <div className="bg-slate-100 p-2 rounded-2xl rounded-tl-none">
+              <Loader2 className="w-4 h-4 text-slate-400 animate-spin" />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="p-4 border-t border-slate-100 flex gap-2 bg-slate-50/50">
+        <input 
+          type="text" 
+          autoFocus
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleSend()}
+          placeholder="Type a message..."
+          className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+        />
+        <button 
+          onClick={handleSend}
+          disabled={isLoading}
+          className="bg-blue-600 text-white p-2 rounded-xl hover:bg-blue-700 transition-colors disabled:opacity-50"
+        >
+          <Send size={16} />
+        </button>
+      </div>
+    </motion.div>
+  );
+};
 
 const FloatingInterface = ({ position, title, icon: Icon, content, color = "blue" }: any) => {
   const bgColor = color === "blue" ? "bg-blue-500" : color === "green" ? "bg-green-500" : "bg-amber-500";
@@ -475,6 +574,7 @@ export default function VillageWorld({ onExit }: { onExit: () => void }) {
   const [viewMode, setViewMode] = useState<"explorer" | "map" | "drive">("explorer");
   const [carPos, setCarPos] = useState<THREE.Vector3 | null>(null);
   const [buildings, setBuildings] = useState<any[]>([]);
+  const [activeChatNPC, setActiveChatNPC] = useState<string | null>(null);
 
   const keyMap = useMemo(() => [
     { name: Controls.forward, keys: ["ArrowUp", "KeyW"] },
@@ -597,8 +697,8 @@ export default function VillageWorld({ onExit }: { onExit: () => void }) {
               <Building position={[0, 6, 0]} size={[8, 12, 8]} color="#ffffff" type="tower" />
               <Tree position={[10, 0, 10]} scale={2.5} />
               <Tree position={[-10, 0, -10]} scale={2.5} />
-              <Person position={[4, 0, 4]} color="#60a5fa" label="Admin Alex" />
-              <Person position={[-4, 0, -4]} color="#f472b6" label="Community Sarah" />
+              <Person position={[4, 0, 4]} color="#60a5fa" label="Admin Alex" onClick={() => setActiveChatNPC("Admin Alex")} />
+              <Person position={[-4, 0, -4]} color="#f472b6" label="Community Sarah" onClick={() => setActiveChatNPC("Community Sarah")} />
               
               <FloatingInterface 
                 position={[0, 18, 0]} 
@@ -611,11 +711,24 @@ export default function VillageWorld({ onExit }: { onExit: () => void }) {
 
             {/* Environment Additions */}
             <Clouds material={THREE.MeshStandardMaterial}>
-              <Cloud segments={40} bounds={[150, 10, 150]} volume={60} color="white" position={[0, 50, 0]} />
+              <Cloud 
+                segments={40} 
+                bounds={[150, 10, 150]} 
+                volume={60} 
+                color="white" 
+                position={[0, 50, 0]} 
+                speed={0.05} 
+                fade={10}
+              />
             </Clouds>
-            <Stars radius={400} depth={100} count={15000} factor={7} saturation={0} fade speed={1} />
+            <Stars radius={400} depth={100} count={15000} factor={7} saturation={0} fade speed={0.05} />
           </Canvas>
         </div>
+
+        {/* Chat UI */}
+        {activeChatNPC && (
+          <ChatUI npcName={activeChatNPC} onClose={() => setActiveChatNPC(null)} />
+        )}
 
         {/* Bottom Controls Hint */}
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 pointer-events-none">
